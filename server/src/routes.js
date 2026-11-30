@@ -127,7 +127,7 @@ api.put('/settings', wrap(async (req, res) => {
   const b = req.body || {}
   if (b.premium_price !== undefined && !(Number.isInteger(Number(b.premium_price)) && Number(b.premium_price) >= 500 && Number(b.premium_price) <= 10000000)) return bad(res, 'Premium price must be a whole number between 500 and 10,000,000 (MarzPay limits)')
   if (b.trial_limit !== undefined && !(Number.isInteger(Number(b.trial_limit)) && Number(b.trial_limit) >= 0)) return bad(res, 'Trial limit must be a whole number')
-  for (const k of ['premium_price', 'currency', 'trial_limit', 'bot_name', 'welcome_message']) if (b[k] !== undefined) await setSetting(k, b[k])
+  for (const k of ['premium_price', 'currency', 'trial_limit', 'bot_name', 'menu_header', 'menu_description', 'welcome_message']) if (b[k] !== undefined) await setSetting(k, b[k])
   loadSettings()
   res.json(await allSettings())
 }))
@@ -545,14 +545,15 @@ function readBulkQuestions(text) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     const parts = line.split('|').map((p) => p.trim())
-    if (parts.length < 4) { errors.push(`Line ${i + 1}: expected text|optA|optB|optC|correct(A/B/C or 0-2)|explanation`); continue }
+    if (parts.length < 4) { errors.push(`Line ${i + 1}: expected text|optA|optB|optC|correctAnswer|explanation`); continue }
     const qText = parts[0]
-    const correctRaw = String(parts[parts.length - 2] || '').trim().toUpperCase()
+    const correctText = parts[parts.length - 2]
     const explanation = parts[parts.length - 1]
     const optionList = parts.slice(1, -2).filter(Boolean)
     if (optionList.length !== 3) { errors.push(`Line ${i + 1}: needs exactly 3 options (A, B, C)`); continue }
-    const correctIndex = /^[ABC]$/.test(correctRaw) ? 'ABC'.indexOf(correctRaw) : Number(correctRaw)
-    if (!Number.isInteger(correctIndex) || correctIndex < 0 || correctIndex > 2) { errors.push(`Line ${i + 1}: correct answer must be A, B, C or 0-2`); continue }
+    // The 4th field (after A,B,C) is the right answer text - match to A/B/C
+    const correctIndex = optionList.findIndex((o) => o.toLowerCase() === correctText.toLowerCase())
+    if (correctIndex === -1) { errors.push(`Line ${i + 1}: correct answer text must match one of the options A, B, or C`); continue }
     questions.push({ text: qText, options: optionList, correct: correctIndex, explanation: explanation || '' })
   }
   return { questions, errors }
@@ -581,7 +582,7 @@ function readBulkQuestionsFromExcel(buffer) {
     const correct = find('correct answer', 'correct', 'answer', 'correct option')
     const explanation = find('explanation', 'reason', 'why')
     if ([q, a, b, c, correct].some((i) => i === -1)) {
-      return { questions: [], errors: ['Excel must have columns: question, first answer, second answer, third answer, correct answer (A/B/C)'] }
+      return { questions: [], errors: ['Excel must have columns: question, first answer, second answer, third answer, correct answer (must match one of the options)'] }
     }
     idx = { q, a, b, c, correct, explanation }
     dataRows = rows.slice(1)
@@ -595,17 +596,16 @@ function readBulkQuestionsFromExcel(buffer) {
     const optA = norm(row[idx.a])
     const optB = norm(row[idx.b])
     const optC = norm(row[idx.c])
-    const correctRaw = norm(row[idx.correct]).toUpperCase()
+    const correctRaw = norm(row[idx.correct])
     const explanation = idx.explanation >= 0 ? norm(row[idx.explanation]) : ''
     if (!qText && !optA && !optB && !optC && !correctRaw) continue
     const rowNum = i + (hasHeader ? 2 : 1)
     if (!qText) { errors.push(`Row ${rowNum}: question text is required`); continue }
     if (!optA || !optB || !optC) { errors.push(`Row ${rowNum}: all three answers (A, B, C) are required`); continue }
-    let correctIndex = -1
-    if (/^[ABC]$/.test(correctRaw)) correctIndex = 'ABC'.indexOf(correctRaw)
-    else if (/^[123]$/.test(correctRaw)) correctIndex = Number(correctRaw) - 1
-    if (correctIndex < 0 || correctIndex > 2) { errors.push(`Row ${rowNum}: correct answer must be A, B, or C`); continue }
-    questions.push({ text: qText, options: [optA, optB, optC], correct: correctIndex, explanation })
+    const optionList = [optA, optB, optC]
+    const correctIndex = optionList.findIndex((o) => o.toLowerCase() === correctRaw.toLowerCase())
+    if (correctIndex === -1) { errors.push(`Row ${rowNum}: correct answer must match one of the options A, B, or C`); continue }
+    questions.push({ text: qText, options: optionList, correct: correctIndex, explanation })
   }
   return { questions, errors }
 }

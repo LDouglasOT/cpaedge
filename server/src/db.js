@@ -16,6 +16,8 @@ const DEFAULTS = {
   currency: 'UGX',
   trial_limit: '5',
   bot_name: 'CPA Edge',
+  menu_header: 'Choose what applies to you.',
+  menu_description: '',
   welcome_message:
     'Welcome to *{bot}*! 🎓\nPractise past questions, get instant feedback with explanations, and see how you rank against other students.\n\nYou get *{trials} free trial questions*. Pick a course below to begin.',
 }

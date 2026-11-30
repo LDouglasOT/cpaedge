@@ -534,9 +534,8 @@ function BulkImportModal({ topicId, onClose, onSaved }) {
         <div className="f"><span style={{ fontWeight: 500, fontSize: 13 }}>Required columns</span>
           <div className="muted" style={{ fontSize: 12, lineHeight: 1.7 }}>
             <b>question</b> | <b>first answer</b> | <b>second answer</b> | <b>third answer</b> | <b>correct answer</b> | <i>explanation (optional)</i><br />
-            Correct answer must be <b>A</b>, <b>B</b>, or <b>C</b> (matching first/second/third).<br />
-            Options A, B, C are fixed by default � only tick/select the correct answer in that column.<br />
-            Example: <code>What is 2+1? | 3 | 1 | 2 | A | 2+1 equals 3</code>
+            Correct answer must match the text of one of the three answers (first/second/third).<br />
+            Example: <code>What is 2+1? | 3 | 1 | 2 | 3 | 2+1 equals 3</code>
           </div>
         </div>
         {file && <div style={{ padding: 10, background: 'var(--bg)', borderRadius: 8 }}>Selected: <b>{file.name}</b></div>}

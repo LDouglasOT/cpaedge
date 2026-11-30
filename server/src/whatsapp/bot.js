@@ -479,9 +479,11 @@ async function showMenu(ctx, s, jid, { greet = false, page = 0 } = {}) {
   }
   if (!coursesWithCount.length) return text(ctx, jid, 'No levels are available yet. Please check back soon.')
   const status = s.premium ? '⭐ Premium — unlimited practice' : `🎁 Free trial: ${Math.max(0, await trialLimit() - s.trialsUsed)} of ${await trialLimit()} questions left`
+  const extraRows = s.premium ? [] : [{ title: '⭐ Go Premium', description: 'Unlock all topics', rowId: 'go_premium' }]
   await pagedList(ctx, jid, {
-    title: 'Levels', body: `Choose what applies to you.\n${status}\n\nType *rank* any time to see your ranking.`,
-    button: 'Select an option', items: coursesWithCount.map(c => ({ id: c.id, title: c.name, description: c.fullDescription })), prefix: 'course', page, moreId: 'courses',
+    title: 'Levels', body: `${await getSetting('menu_header')}${(await getSetting('menu_description')) ? '\n' + await getSetting('menu_description') : ''}\n${status}\n\nType *rank* any time to see your ranking.`,
+    button: 'Choose', items: coursesWithCount.map(c => ({ id: c.id, title: c.name, description: c.fullDescription })), prefix: 'course', page, moreId: 'courses',
+    extraRows,
   })
 }
 
@@ -494,6 +496,13 @@ async function showTopics(ctx, s, jid, courseId, parentId = null, page = 0) {
     orderBy: { name: 'asc' },
     include: { _count: { select: { questions: true } } }
   })
+  
+  // Fetch purchased topic IDs for this student
+  const purchases = await prisma.topicPurchase.findMany({
+    where: { studentId: s.id },
+    select: { topicId: true }
+  })
+  const purchasedTopicIds = new Set(purchases.map((p) => p.topicId))
   
   const tree = buildTopicTree(allTopics, parentId)
   
@@ -518,39 +527,38 @@ async function showTopics(ctx, s, jid, courseId, parentId = null, page = 0) {
   const items = tree.map(t => {
     const hasChildren = t.children && t.children.length > 0
     const hasQuestions = t.qn > 0
-    
+    const mqn = qn4(t.qn)
+    const isLocked = t.locked && !purchasedTopicIds.has(t.id) && !s.premium
+    let computed
     if (hasChildren) {
-      // This is a parent topic - navigate into it
-      return {
-        id: t.id,
-        title: t.title,
-        description: `${t.children.length} submenu${t.children.length === 1 ? '' : 's'}${hasQuestions ? ` · ${t.qn} question${t.qn === 1 ? '' : 's'}` : ''}`,
-        isParent: true
-      }
+      computed = `${t.children.length} submenu${t.children.length === 1 ? '' : 's'}${hasQuestions ? ` · ${mqn} question${mqn === 1 ? '' : 's'}` : ''}`
     } else if (hasQuestions) {
-      // Leaf topic with questions - select to practice
-      return {
-        id: t.id,
-        title: t.title,
-        description: `${t.qn} question${t.qn === 1 ? '' : 's'}`,
-        isParent: false
+      if (isLocked) {
+        computed = `🔒 Locked · ${t.price} UGX to unlock`
+      } else {
+        computed = `${mqn} question${mqn === 1 ? '' : 's'}`
       }
     } else {
-      // Empty leaf topic
-      return {
-        id: t.id,
-        title: t.title,
-        description: 'No questions yet',
-        isParent: false
-      }
+      computed = ''
+    }
+    return {
+      id: t.id,
+      title: t.title,
+      description: t.description && t.description.trim() ? t.description : computed,
+      isParent: hasChildren
     }
   })
   
+  const extraRows = [{ title: backLabel, description: 'Go back', rowId: backId }]
+  if (!s.premium) {
+    extraRows.push({ title: '⭐ Go Premium', description: 'Unlock all topics', rowId: 'go_premium' })
+  }
+  
   await pagedList(ctx, jid, {
-    title: clip(title, 24), body: `*${title}*\nChoose what applies to you.`, button: 'Select an option',
+    title: clip(title, 24), body: `*${title}*\n${parentTopic?.description || course?.description || await getSetting('menu_header')}${(await getSetting('menu_description')) ? '\n' + await getSetting('menu_description') : ''}`, button: parentTopic?.buttonLabel || course?.buttonLabel || 'Choose',
     items: items.map(i => ({ id: i.id, title: i.title, description: i.description })),
     prefix: 'topic', page, moreId: `topics:${courseId}:${parentId || 'root'}`,
-    extraRows: [{ title: backLabel, description: 'Go back', rowId: backId }],
+    extraRows,
   })
 }
 

@@ -57,6 +57,8 @@ function Settings() {
         <label className="f"><span>Free trial questions</span><input type="number" min="0" value={f.trial_limit} onChange={set('trial_limit')} /></label>
       </div>
       <label className="f"><span>Bot name</span><input type="text" value={f.bot_name} onChange={set('bot_name')} /></label>
+      <label className="f"><span>Menu header <small>(shown on course/topic menus)</small></span><input type="text" value={f.menu_header} onChange={set('menu_header')} placeholder="Choose what applies to you." /></label>
+      <label className="f"><span>Menu description <small>(optional, shown below header)</small></span><textarea rows={2} value={f.menu_description} onChange={set('menu_description')} placeholder="Optional description text for menus" /></label>
       <label className="f"><span>Welcome message <small>(use {'{bot}'} and {'{trials}'})</small></span><textarea rows={4} value={f.welcome_message} onChange={set('welcome_message')} /></label>
       {msg.err && <div className="err">{msg.err}</div>}
       {msg.ok && <div className="pill ok" style={{ justifySelf: 'start' }}>{msg.ok}</div>}
