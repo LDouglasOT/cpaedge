@@ -170,6 +170,9 @@ export async function initiatePayment({ student, msisdn }) {
   }
 }
 
+
+
+
 export async function initiateWithdrawal({ amount, phone, method, note, createdById }) {
   const currency = await getSetting('currency')
   const reference = `WD-${crypto.randomUUID()}`
