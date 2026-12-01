@@ -38,12 +38,13 @@ model AdminInvite {
 }
 
 model Course {
-  id          String   @id @default(dbgenerated("gen_random_uuid()"))
-  name        String
-  description String   @default("") @map("description")
-  buttonLabel String   @default("") @map("button_label")
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  topics      Topic[]
+  id            String   @id @default(dbgenerated("gen_random_uuid()"))
+  name          String
+  description   String   @default("") @map("description")
+  buttonLabel   String   @default("") @map("button_label")
+  questionCount Int      @default(0) @map("question_count")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  topics        Topic[]
 
   @@map("courses")
 }
@@ -51,11 +52,12 @@ model Course {
 model Topic {
   id          String     @id @default(dbgenerated("gen_random_uuid()"))
   name        String
-  description String   @default("") @map("description")
-  buttonLabel String   @default("") @map("button_label")
-  price       Int      @default(0) @map("price")
-  locked      Boolean  @default(false) @map("locked")
-  courseId    String     @map("course_id")
+  description   String   @default("") @map("description")
+  buttonLabel   String   @default("") @map("button_label")
+  price         Int      @default(0) @map("price")
+  locked        Boolean  @default(false) @map("locked")
+  questionCount Int      @default(0) @map("question_count")
+  courseId      String     @map("course_id")
   parentId    String?    @map("parent_id")
   headerImage String?    @map("header_image")
   headerMime  String?    @map("header_mime")

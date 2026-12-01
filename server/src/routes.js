@@ -278,9 +278,7 @@ api.get('/courses', wrap(async (_req, res) => {
   })
   
   const courseData = await Promise.all(courses.map(async (c) => {
-    const questionCount = await prisma.question.count({
-      where: { topic: { courseId: c.id } }
-    })
+    const questionCount = c.questionCount
     return {
       id: c.id,
       name: c.name,
@@ -299,7 +297,7 @@ api.post('/courses', wrap(async (req, res) => {
   const name = String(req.body?.name || '').trim()
   if (!name) return bad(res, 'Course name is required')
   const c = await prisma.course.create({
-    data: { name, description: String(req.body?.description || '').trim(), buttonLabel: String(req.body?.buttonLabel || '').trim() }
+    data: { name, description: String(req.body?.description || '').trim(), buttonLabel: String(req.body?.buttonLabel || '').trim(), questionCount: Math.max(0, Number(req.body?.questionCount || 0)) }
   })
   res.status(201).json(c)
 }))
@@ -309,7 +307,7 @@ api.put('/courses/:id', wrap(async (req, res) => {
   if (!name) return bad(res, 'Course name is required')
   const c = await prisma.course.update({
     where: { id: req.params.id },
-    data: { name, description: String(req.body?.description || '').trim(), buttonLabel: String(req.body?.buttonLabel || '').trim() }
+    data: { name, description: String(req.body?.description || '').trim(), buttonLabel: String(req.body?.buttonLabel || '').trim(), questionCount: Math.max(0, Number(req.body?.questionCount || 0)) }
   })
   res.json(c)
 }))
@@ -328,9 +326,9 @@ api.get('/courses/:id/topics', wrap(async (req, res) => {
   const topics = await prisma.topic.findMany({
     where: { courseId: req.params.id },
     orderBy: { name: 'asc' },
-    include: { _count: { select: { questions: true } }, children: { select: { id: true } } }
+    include: { children: { select: { id: true } } }
   })
-  res.json(topics.map(t => ({ ...t, question_count: t._count.questions * 4, hasChildren: t.children.length > 0 })))
+  res.json(topics.map(t => ({ ...t, question_count: t.questionCount * 4, hasChildren: t.children.length > 0 })))
 }))
 
 api.get('/courses/:id/topics/tree', wrap(async (req, res) => {
@@ -338,18 +336,14 @@ api.get('/courses/:id/topics/tree', wrap(async (req, res) => {
     where: { courseId: req.params.id },
     orderBy: { name: 'asc' },
     include: { 
-      _count: { select: { questions: true } },
       children: { 
         orderBy: { name: 'asc' },
         include: {
-          _count: { select: { questions: true } },
           children: {
             orderBy: { name: 'asc' },
             include: {
-              _count: { select: { questions: true } },
               children: {
                 orderBy: { name: 'asc' },
-                include: { _count: { select: { questions: true } } }
               }
             }
           }
@@ -361,7 +355,7 @@ api.get('/courses/:id/topics/tree', wrap(async (req, res) => {
   const buildTree = (list, parentId = null) => 
     list.filter(t => t.parentId === parentId).map(t => ({
       ...t,
-      question_count: t._count.questions * 4,
+      question_count: t.questionCount * 4,
       children: buildTree(list, t.id)
     }))
   
@@ -389,6 +383,7 @@ api.post('/courses/:id/topics', upload.single('headerImage'), wrap(async (req, r
       buttonLabel: String(req.body?.buttonLabel || '').trim(),
       price: Math.max(0, Number(req.body?.price || 0)),
       locked: req.body?.locked === 'true' || req.body?.locked === true,
+      questionCount: Math.max(0, Number(req.body?.questionCount || 0)),
       parentId,
       headerImage: headerResult?.filename ?? null,
       headerMime: headerResult?.mimetype ?? null
@@ -455,7 +450,7 @@ api.put('/topics/:id', upload.single('headerImage'), wrap(async (req, res) => {
   
   const t = await prisma.topic.update({
     where: { id: req.params.id },
-    data: { name, description: String(req.body?.description || '').trim(), buttonLabel: String(req.body?.buttonLabel || '').trim(), price: Math.max(0, Number(req.body?.price || 0)), locked: req.body?.locked === 'true' || req.body?.locked === true, headerImage: img, headerMime: mime }
+    data: { name, description: String(req.body?.description || '').trim(), buttonLabel: String(req.body?.buttonLabel || '').trim(), price: Math.max(0, Number(req.body?.price || 0)), locked: req.body?.locked === 'true' || req.body?.locked === true, questionCount: Math.max(0, Number(req.body?.questionCount || 0)), headerImage: img, headerMime: mime }
   })
   res.json(t)
 }))
@@ -766,6 +761,45 @@ api.post('/topics/:id/questions/bulk', upload.single('file'), wrap(async (req, r
     }))
   )
   res.status(201).json({ imported: created.length, questions: created.map(shape) })
+}))
+
+api.get('/questions/export', wrap(async (req, res) => {
+  const format = String(req.query?.format || 'json').toLowerCase()
+  const questions = await prisma.question.findMany({
+    orderBy: { createdAt: 'asc' },
+    include: { topic: { include: { course: true } } }
+  })
+  const rows = questions.map(q => {
+    let opts = []
+    try { opts = JSON.parse(q.options || '[]') } catch { opts = [] }
+    return {
+      course: q.topic?.course?.name || '',
+      topic: q.topic?.name || '',
+      question: q.text,
+      description: q.description || '',
+      type: q.type,
+      optionA: opts[0] || '',
+      optionB: opts[1] || '',
+      optionC: opts[2] || '',
+      correct: q.correct === -1 ? '' : (opts[q.correct] || ''),
+      explanation: q.explanation || '',
+      modelAnswer: q.modelAnswer || '',
+      promptType: q.promptType || 'text',
+      answerType: q.answerType || 'text'
+    }
+  })
+  if (format === 'excel' || format === 'xlsx') {
+    const ws = XLSX.utils.json_to_sheet(rows)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Questions')
+    const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' })
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    res.setHeader('Content-Disposition', 'attachment; filename="question-bank.xlsx"')
+    return res.send(buf)
+  }
+  res.setHeader('Content-Type', 'application/json')
+  res.setHeader('Content-Disposition', 'attachment; filename="question-bank.json"')
+  res.json(rows)
 }))
 
 api.put('/questions/:id', upload.fields(QUESTION_UPLOAD_FIELDS), wrap(async (req, res) => {

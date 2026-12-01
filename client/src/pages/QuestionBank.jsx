@@ -4,14 +4,15 @@ import { Modal, useLoad } from '../components.jsx'
 
 const LETTERS = ['A', 'B', 'C']
 
-function NameModal({ title, label, initial = '', withDescription, initialDescription = '', withButtonLabel, initialButtonLabel = '', onClose, onSave }) {
+function NameModal({ title, label, initial = '', withDescription, initialDescription = '', withButtonLabel, initialButtonLabel = '', withQuestionCount, initialQuestionCount = 0, onClose, onSave }) {
   const [name, setName] = useState(initial)
   const [description, setDescription] = useState(initialDescription)
   const [buttonLabel, setButtonLabel] = useState(initialButtonLabel)
+  const [questionCount, setQuestionCount] = useState(Number(initialQuestionCount) || 0)
   const [err, setErr] = useState('')
   const submit = async (e) => {
     e.preventDefault()
-    try { await onSave({ name, description, buttonLabel }) } catch (e2) { setErr(e2.message) }
+    try { await onSave({ name, description, buttonLabel, questionCount }) } catch (e2) { setErr(e2.message) }
   }
   return (
     <Modal title={title} onClose={onClose}>
@@ -19,6 +20,7 @@ function NameModal({ title, label, initial = '', withDescription, initialDescrip
         <label className="f"><span>{label}</span><input type="text" value={name} onChange={(e) => setName(e.target.value)} autoFocus /></label>
         {withDescription && <label className="f"><span>Description <small>(optional)</small></span><input type="text" value={description} onChange={(e) => setDescription(e.target.value)} /></label>}
         {withButtonLabel && <label className="f"><span>Menu button text <small className="muted" style={{ fontWeight: 400 }}>(optional, defaults to "Choose")</small></span><input type="text" value={buttonLabel} onChange={(e) => setButtonLabel(e.target.value)} placeholder="Choose" /></label>}
+        {withQuestionCount && <label className="f"><span>Number of questions <small className="muted" style={{ fontWeight: 400 }}>(enter manually)</small></span><input type="number" value={questionCount} onChange={(e) => setQuestionCount(Number(e.target.value) || 0)} min="0" placeholder="0" /></label>}
         {err && <div className="err">{err}</div>}
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
@@ -54,6 +56,7 @@ function TopicModal({ courseId, topic, parentId, onClose, onSaved, topics = [] }
   const [buttonLabel, setButtonLabel] = useState(topic?.buttonLabel || '')
   const [price, setPrice] = useState(Number(topic?.price || 0))
   const [locked, setLocked] = useState(!!topic?.locked)
+  const [questionCount, setQuestionCount] = useState(Number(topic?.questionCount || 0))
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -70,6 +73,7 @@ function TopicModal({ courseId, topic, parentId, onClose, onSaved, topics = [] }
     form.set('buttonLabel', buttonLabel)
     form.set('price', String(price))
     form.set('locked', locked ? 'true' : 'false')
+    form.set('questionCount', String(questionCount))
     if (effectiveParent) form.set('parentId', effectiveParent)
     if (headerImage) form.set('headerImage', headerImage)
     if (removeHeader) form.set('remove_header', 'true')
@@ -108,6 +112,7 @@ function TopicModal({ courseId, topic, parentId, onClose, onSaved, topics = [] }
         <label className="f"><span>{placement === 'submenu' && !topic ? 'Subtopic name' : 'Topic name'}</span><input type="text" value={name} onChange={(e) => setName(e.target.value)} autoFocus /></label>
         <label className="f"><span>Description <small className="muted" style={{ fontWeight: 400 }}>(optional, shown on the topic card)</small></span><textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} placeholder="Enter a short description for this topic" /></label>
         <label className="f"><span>Menu button text <small className="muted" style={{ fontWeight: 400 }}>(optional, defaults to "Choose")</small></span><input type="text" value={buttonLabel} onChange={(e) => setButtonLabel(e.target.value)} placeholder="Choose" /></label>
+        <label className="f"><span>Number of questions <small className="muted" style={{ fontWeight: 400 }}>(enter manually)</small></span><input type="number" value={questionCount} onChange={(e) => setQuestionCount(Number(e.target.value) || 0)} min="0" placeholder="0" /></label>
         <label className="f"><span>Price (UGX) <small className="muted" style={{ fontWeight: 400 }}>(set to 0 for free)</small></span><input type="number" value={price} onChange={(e) => setPrice(Number(e.target.value) || 0)} min="0" placeholder="0" /></label>
         <label className="f"><span>Locked <small className="muted" style={{ fontWeight: 400 }}>(requires purchase)</small></span><input type="checkbox" checked={locked} onChange={(e) => setLocked(e.target.checked)} /></label>
         <div className="f"><span style={{ fontWeight: 500, fontSize: 13 }}>Header image <small className="muted" style={{ fontWeight: 400 }}>(shown in WhatsApp menu)</small></span>
@@ -412,6 +417,26 @@ export default function QuestionBank() {
   const refreshAll = () => { courses.reload(); topicsTree.reload(); topicsFlat.reload(); questions.reload() }
   const run = async (fn) => { setErr(''); try { await fn() } catch (e) { setErr(e.message) } }
 
+  const downloadQuestions = async (format) => {
+    setErr('')
+    try {
+      const token = localStorage.getItem('quizbot_token')
+      const res = await fetch(`/api/questions/export?format=${format}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      })
+      if (!res.ok) throw new Error(`Download failed (${res.status})`)
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = format === 'excel' ? 'question-bank.xlsx' : 'question-bank.json'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+    } catch (e) { setErr(e.message) }
+  }
+
   const del = (what, path, after) => {
     if (!confirm(`Delete this ${what}? This can't be undone.`)) return
     run(async () => { await api(path, { method: 'DELETE' }); after?.(); refreshAll() })
@@ -419,7 +444,12 @@ export default function QuestionBank() {
 
   return (
     <>
-      <div className="head"><div><h1>Question bank</h1><p>Levels, topics, submenus and the questions students practise.</p></div></div>
+      <div className="head"><div><h1>Question bank</h1><p>Levels, topics, submenus and the questions students practise.</p></div>
+        <div className="row" style={{ gap: 8 }}>
+          <button className="btn sm" onClick={() => downloadQuestions('json')}>Download JSON</button>
+          <button className="btn sm primary" onClick={() => downloadQuestions('excel')}>Download Excel</button>
+        </div>
+      </div>
       {err && <div className="err" style={{ marginBottom: 12 }}>{err}</div>}
 
       <div className="bank">
@@ -497,7 +527,7 @@ export default function QuestionBank() {
       </div>
 
       {modal?.type === 'course' && (
-        <NameModal title={modal.item ? 'Rename course' : 'Add course'} label="Course name" withDescription withButtonLabel initial={modal.item?.name} initialDescription={modal.item?.description} initialButtonLabel={modal.item?.buttonLabel}
+        <NameModal title={modal.item ? 'Rename course' : 'Add course'} label="Course name" withDescription withButtonLabel withQuestionCount initial={modal.item?.name} initialDescription={modal.item?.description} initialButtonLabel={modal.item?.buttonLabel} initialQuestionCount={modal.item?.questionCount}
           onClose={() => setModal(null)}
           onSave={async (v) => {
             const saved = await api(modal.item ? `/courses/${modal.item.id}` : '/courses', { method: modal.item ? 'PUT' : 'POST', body: v })
