@@ -541,7 +541,7 @@ async function showTopics(ctx, s, jid, courseId, parentId = null, page = 0) {
         const parts = []
         if (t.dailyPrice > 0) parts.push(`${t.dailyPrice}/day`)
         if (t.weeklyPrice > 0) parts.push(`${t.weeklyPrice}/week`)
-        if (t.price > 0) parts.push(`${t.price} permanent`)
+        if (t.monthlyPrice > 0) parts.push(`${t.monthlyPrice}/month`)
         computed = parts.length ? `🔒 Locked · ${parts.join(' · ')} UGX` : '🔒 Locked'
       } else {
         computed = `${mqn} question${mqn === 1 ? '' : 's'}`
@@ -1014,9 +1014,9 @@ async function process(ctx, msg, jid) {
       case 'topic_access': {
         const topic = await prisma.topic.findUnique({ where: { id: a } })
         if (!topic) return showMenu(ctx, s, jid)
-        const plan = ['daily', 'weekly', 'permanent'].includes(b) ? b : 'permanent'
-        const amount = plan === 'daily' ? topic.dailyPrice : plan === 'weekly' ? topic.weeklyPrice : topic.price
-        const planLabel = plan === 'daily' ? '1 day' : plan === 'weekly' ? '1 week' : 'permanent'
+        const plan = ['daily', 'weekly', 'monthly'].includes(b) ? b : 'monthly'
+        const amount = plan === 'daily' ? topic.dailyPrice : plan === 'weekly' ? topic.weeklyPrice : topic.monthlyPrice
+        const planLabel = plan === 'daily' ? '1 day' : plan === 'weekly' ? '1 week' : '1 month'
         await setState(s, { step: 'await_msisdn', pendingTopicId: topic.id, pendingPlan: plan })
         return text(ctx, jid, `💳 *${topic.name}* — ${planLabel} access: *${await money(amount)}*\n\nReply with the mobile money number to charge (e.g. 0771234567), or reply *same* to use this WhatsApp number.`)
       }
@@ -1038,7 +1038,7 @@ async function process(ctx, msg, jid) {
           const opts = []
           if (topic.dailyPrice > 0) opts.push({ id: `topic_access:${topic.id}:daily`, text: `1 Day · ${await money(topic.dailyPrice)}` })
           if (topic.weeklyPrice > 0) opts.push({ id: `topic_access:${topic.id}:weekly`, text: `1 Week · ${await money(topic.weeklyPrice)}` })
-          if (topic.price > 0) opts.push({ id: `topic_access:${topic.id}:permanent`, text: `Permanent · ${await money(topic.price)}` })
+          if (topic.monthlyPrice > 0) opts.push({ id: `topic_access:${topic.id}:monthly`, text: `1 Month · ${await money(topic.monthlyPrice)}` })
           opts.push({ id: 'go_premium', text: '⭐ Go Premium' })
           await buttons(ctx, jid, `🔒 *${topic.name}* is locked.\n\nChoose an access plan below to unlock this topic.`, opts, 'Pay securely with MTN or Airtel Money')
           return
@@ -1142,8 +1142,8 @@ export async function notifyPaid(ctx, student, tx) {
   if (!jid) return
   if (tx?.topicId) {
     const topic = await prisma.topic.findUnique({ where: { id: tx.topicId }, select: { name: true } })
-    const plan = tx.plan || 'permanent'
-    const planLabel = plan === 'daily' ? '1 day' : plan === 'weekly' ? '1 week' : 'permanent'
+    const plan = tx.plan || 'monthly'
+    const planLabel = plan === 'daily' ? '1 day' : plan === 'weekly' ? '1 week' : '1 month'
     await buttons(ctx, jid, `🎉 Payment received — *${topic?.name || 'this topic'}* is now unlocked for *${planLabel}* access.`, [{ id: 'menu', text: 'Choose a course' }])
     return
   }

@@ -146,11 +146,12 @@ export async function initiatePayment({ student, msisdn, topicId, plan }) {
   if (topicId) {
     const topic = await prisma.topic.findUnique({ where: { id: topicId } })
     if (!topic) throw new Error('Topic not found')
-    const p = plan || 'permanent'
+    const p = plan || 'monthly'
     if (p === 'daily') amount = Number(topic.dailyPrice)
     else if (p === 'weekly') amount = Number(topic.weeklyPrice)
-    else amount = Number(topic.price)
-    description = `${topic.name} - ${p === 'daily' ? '1 day' : p === 'weekly' ? '1 week' : 'permanent'} access`
+    else amount = Number(topic.monthlyPrice)
+    const planLabel = p === 'daily' ? '1 day' : p === 'weekly' ? '1 week' : '1 month'
+    description = `${topic.name} - ${planLabel} access`
   } else {
     amount = Number(await getSetting('premium_price'))
     description = 'Premium access - 1 month subscription'
@@ -226,11 +227,12 @@ export async function confirmPayment(reference) {
   await prisma.transaction.update({ where: { id: tx.id }, data: { status: 'success' } })
   if (tx.studentId) {
     if (tx.topicId) {
-      const plan = tx.plan || 'permanent'
+      const plan = tx.plan || 'monthly'
       const now = new Date()
       let expiresAt = null
       if (plan === 'daily') expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000)
       else if (plan === 'weekly') expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
+      else expiresAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
       const existing = await prisma.topicPurchase.findUnique({
         where: { studentId_topicId: { studentId: tx.studentId, topicId: tx.topicId } }
       })
@@ -270,13 +272,13 @@ async function sendReceipt(student, tx) {
     let body
     if (tx.topicId) {
       const topic = await prisma.topic.findUnique({ where: { id: tx.topicId }, select: { name: true } })
-      const plan = tx.plan || 'permanent'
-      const planLabel = plan === 'daily' ? '1 Day' : plan === 'weekly' ? '1 Week' : 'Permanent'
+      const plan = tx.plan || 'monthly'
+      const planLabel = plan === 'daily' ? '1 Day' : plan === 'weekly' ? '1 Week' : '1 Month'
       const expiry = plan === 'daily'
         ? new Date(Date.now() + 24 * 60 * 60 * 1000)
         : plan === 'weekly'
           ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
-          : null
+          : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
       body = `🧾 *Payment Receipt*\n\n` +
         `Transaction ID: ${tx.reference}\n` +
         `Amount: ${tx.currency} ${Number(tx.amount).toLocaleString('en-US')}\n` +

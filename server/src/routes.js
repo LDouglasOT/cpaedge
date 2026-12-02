@@ -384,6 +384,7 @@ api.post('/courses/:id/topics', upload.single('headerImage'), wrap(async (req, r
       price: Math.max(0, Number(req.body?.price || 0)),
       dailyPrice: Math.max(0, Number(req.body?.dailyPrice || 0)),
       weeklyPrice: Math.max(0, Number(req.body?.weeklyPrice || 0)),
+      monthlyPrice: Math.max(0, Number(req.body?.monthlyPrice || 0)),
       locked: req.body?.locked === 'true' || req.body?.locked === true,
       questionCount: Math.max(0, Number(req.body?.questionCount || 0)),
       parentId,
@@ -452,7 +453,7 @@ api.put('/topics/:id', upload.single('headerImage'), wrap(async (req, res) => {
   
   const t = await prisma.topic.update({
     where: { id: req.params.id },
-    data: { name, description: String(req.body?.description || '').trim(), buttonLabel: String(req.body?.buttonLabel || '').trim(), price: Math.max(0, Number(req.body?.price || 0)), dailyPrice: Math.max(0, Number(req.body?.dailyPrice || 0)), weeklyPrice: Math.max(0, Number(req.body?.weeklyPrice || 0)), locked: req.body?.locked === 'true' || req.body?.locked === true, questionCount: Math.max(0, Number(req.body?.questionCount || 0)), headerImage: img, headerMime: mime }
+    data: { name, description: String(req.body?.description || '').trim(), buttonLabel: String(req.body?.buttonLabel || '').trim(), price: Math.max(0, Number(req.body?.price || 0)), dailyPrice: Math.max(0, Number(req.body?.dailyPrice || 0)), weeklyPrice: Math.max(0, Number(req.body?.weeklyPrice || 0)), monthlyPrice: Math.max(0, Number(req.body?.monthlyPrice || 0)), locked: req.body?.locked === 'true' || req.body?.locked === true, questionCount: Math.max(0, Number(req.body?.questionCount || 0)), headerImage: img, headerMime: mime }
   })
   res.json(t)
 }))
@@ -478,13 +479,13 @@ api.post('/topics/:id/purchase', wrap(async (req, res) => {
   const topic = await prisma.topic.findUnique({ where: { id: req.params.id } })
   if (!topic) return res.status(404).json({ error: 'Topic not found' })
   if (!topic.locked) return bad(res, 'Topic is not locked')
-  const plan = ['permanent', 'daily', 'weekly'].includes(req.body?.plan) ? req.body.plan : 'permanent'
+  const plan = ['daily', 'weekly', 'monthly'].includes(req.body?.plan) ? req.body.plan : 'monthly'
   const now = new Date()
   const expiresAt = plan === 'daily'
     ? new Date(now.getTime() + 24 * 60 * 60 * 1000)
     : plan === 'weekly'
       ? new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
-      : null
+      : new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
   const existing = await prisma.topicPurchase.findUnique({
     where: { studentId_topicId: { studentId, topicId: req.params.id } }
   })
@@ -513,6 +514,7 @@ api.get('/topics/:id/purchase-status', wrap(async (req, res) => {
     price: topic.price,
     dailyPrice: topic.dailyPrice,
     weeklyPrice: topic.weeklyPrice,
+    monthlyPrice: topic.monthlyPrice,
     purchased,
     plan: purchased ? purchase.plan : null,
     expiresAt: purchased ? purchase.expiresAt : null,
