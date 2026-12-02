@@ -382,6 +382,8 @@ api.post('/courses/:id/topics', upload.single('headerImage'), wrap(async (req, r
       description: String(req.body?.description || '').trim(),
       buttonLabel: String(req.body?.buttonLabel || '').trim(),
       price: Math.max(0, Number(req.body?.price || 0)),
+      dailyPrice: Math.max(0, Number(req.body?.dailyPrice || 0)),
+      weeklyPrice: Math.max(0, Number(req.body?.weeklyPrice || 0)),
       locked: req.body?.locked === 'true' || req.body?.locked === true,
       questionCount: Math.max(0, Number(req.body?.questionCount || 0)),
       parentId,
@@ -450,7 +452,7 @@ api.put('/topics/:id', upload.single('headerImage'), wrap(async (req, res) => {
   
   const t = await prisma.topic.update({
     where: { id: req.params.id },
-    data: { name, description: String(req.body?.description || '').trim(), buttonLabel: String(req.body?.buttonLabel || '').trim(), price: Math.max(0, Number(req.body?.price || 0)), locked: req.body?.locked === 'true' || req.body?.locked === true, questionCount: Math.max(0, Number(req.body?.questionCount || 0)), headerImage: img, headerMime: mime }
+    data: { name, description: String(req.body?.description || '').trim(), buttonLabel: String(req.body?.buttonLabel || '').trim(), price: Math.max(0, Number(req.body?.price || 0)), dailyPrice: Math.max(0, Number(req.body?.dailyPrice || 0)), weeklyPrice: Math.max(0, Number(req.body?.weeklyPrice || 0)), locked: req.body?.locked === 'true' || req.body?.locked === true, questionCount: Math.max(0, Number(req.body?.questionCount || 0)), headerImage: img, headerMime: mime }
   })
   res.json(t)
 }))
@@ -476,14 +478,27 @@ api.post('/topics/:id/purchase', wrap(async (req, res) => {
   const topic = await prisma.topic.findUnique({ where: { id: req.params.id } })
   if (!topic) return res.status(404).json({ error: 'Topic not found' })
   if (!topic.locked) return bad(res, 'Topic is not locked')
+  const plan = ['permanent', 'daily', 'weekly'].includes(req.body?.plan) ? req.body.plan : 'permanent'
+  const now = new Date()
+  const expiresAt = plan === 'daily'
+    ? new Date(now.getTime() + 24 * 60 * 60 * 1000)
+    : plan === 'weekly'
+      ? new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
+      : null
   const existing = await prisma.topicPurchase.findUnique({
     where: { studentId_topicId: { studentId, topicId: req.params.id } }
   })
-  if (existing) return bad(res, 'Already purchased')
-  await prisma.topicPurchase.create({
-    data: { studentId, topicId: req.params.id }
-  })
-  res.json({ ok: true, topicId: req.params.id, price: topic.price })
+  if (existing && (existing.plan === 'permanent' || (existing.expiresAt && existing.expiresAt > now))) {
+    return bad(res, 'Already purchased')
+  }
+  if (existing) {
+    await prisma.topicPurchase.update({ where: { id: existing.id }, data: { plan, expiresAt, purchasedAt: now } })
+  } else {
+    await prisma.topicPurchase.create({
+      data: { studentId, topicId: req.params.id, plan, expiresAt }
+    })
+  }
+  res.json({ ok: true, topicId: req.params.id, price: topic.price, plan, expiresAt })
 }))
 
 api.get('/topics/:id/purchase-status', wrap(async (req, res) => {
@@ -491,8 +506,18 @@ api.get('/topics/:id/purchase-status', wrap(async (req, res) => {
   if (!studentId) return bad(res, 'Student ID is required')
   const topic = await prisma.topic.findUnique({ where: { id: req.params.id } })
   if (!topic) return res.status(404).json({ error: 'Topic not found' })
-  const purchased = await prisma.topicPurchase.findFirst({ where: { studentId, topicId: req.params.id } })
-  res.json({ locked: topic.locked, price: topic.price, purchased: !!purchased, premium: false })
+  const purchase = await prisma.topicPurchase.findFirst({ where: { studentId, topicId: req.params.id } })
+  const purchased = !!purchase && (purchase.plan === 'permanent' || (purchase.expiresAt && purchase.expiresAt > new Date()))
+  res.json({
+    locked: topic.locked,
+    price: topic.price,
+    dailyPrice: topic.dailyPrice,
+    weeklyPrice: topic.weeklyPrice,
+    purchased,
+    plan: purchased ? purchase.plan : null,
+    expiresAt: purchased ? purchase.expiresAt : null,
+    premium: false
+  })
 }))
 
 const parseJson = (v, fallback) => { try { return JSON.parse(v || '') ?? fallback } catch { return fallback } }

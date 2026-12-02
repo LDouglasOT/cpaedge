@@ -370,6 +370,14 @@ const premiumPrice = async () => Number(await getSetting('premium_price'))
 const welcomeMessage = async () => String(await getSetting('welcome_message'))
 const botName = async () => String(await getSetting('bot_name'))
 
+// A topic purchase grants access while it is permanent or its expiry is still in the future.
+const topicAccessActive = (p) => !!p && (p.plan === 'permanent' || (p.expiresAt && p.expiresAt > new Date()))
+const isTopicUnlocked = async (s, topicId) => {
+  if (s.premium) return true
+  const p = await prisma.topicPurchase.findFirst({ where: { studentId: s.id, topicId } })
+  return topicAccessActive(p)
+}
+
 /* ---------- outbound helpers ---------- */
 
 const text = (ctx, jid, body) => { console.log('[text] sending to', jid, ':', body.slice(0, 200)); return ctx.sock.sendMessage(jid, { text: body }) }
@@ -493,12 +501,12 @@ async function showTopics(ctx, s, jid, courseId, parentId = null, page = 0) {
     include: { _count: { select: { questions: true } } }
   })
   
-  // Fetch purchased topic IDs for this student
+  // Fetch purchased topic IDs for this student (active = permanent or not expired)
   const purchases = await prisma.topicPurchase.findMany({
     where: { studentId: s.id },
-    select: { topicId: true }
+    select: { topicId: true, plan: true, expiresAt: true }
   })
-  const purchasedTopicIds = new Set(purchases.map((p) => p.topicId))
+  const purchasedTopicIds = new Set(purchases.filter(topicAccessActive).map((p) => p.topicId))
   
   const tree = buildTopicTree(allTopics, parentId)
   
@@ -530,7 +538,11 @@ async function showTopics(ctx, s, jid, courseId, parentId = null, page = 0) {
       computed = `${t.children.length} submenu${t.children.length === 1 ? '' : 's'}${hasQuestions ? ` · ${mqn} question${mqn === 1 ? '' : 's'}` : ''}`
     } else if (hasQuestions) {
       if (isLocked) {
-        computed = `🔒 Locked · ${t.price} UGX to unlock`
+        const parts = []
+        if (t.dailyPrice > 0) parts.push(`${t.dailyPrice}/day`)
+        if (t.weeklyPrice > 0) parts.push(`${t.weeklyPrice}/week`)
+        if (t.price > 0) parts.push(`${t.price} permanent`)
+        computed = parts.length ? `🔒 Locked · ${parts.join(' · ')} UGX` : '🔒 Locked'
       } else {
         computed = `${mqn} question${mqn === 1 ? '' : 's'}`
       }
@@ -547,6 +559,7 @@ async function showTopics(ctx, s, jid, courseId, parentId = null, page = 0) {
   
   // Build extra rows: back + go premium for non-premium
   const extraRows = [{ title: backLabel, description: 'Go back', rowId: backId }]
+  extraRows.push({ title: '🏠 Main Menu', description: 'Back to main menu', rowId: 'menu' })
   if (!s.premium) {
     extraRows.push({ title: '⭐ Go Premium', description: 'Unlock all topics', rowId: 'go_premium' })
   }
@@ -937,9 +950,9 @@ async function handleRank(ctx, s, jid) {
     `Say *hi* to keep practising.`)
 }
 
-async function startPayment(ctx, s, jid, msisdn) {
+async function startPayment(ctx, s, jid, msisdn, topicId, plan) {
   try {
-    const { amount, currency } = await initiatePayment({ student: s, msisdn })
+    const { amount, currency } = await initiatePayment({ student: s, msisdn, topicId, plan })
     await setState(s, { step: 'awaiting_payment' })
     await text(ctx, jid, `📲 A mobile money prompt for *${currency} ${amount.toLocaleString('en-US')}* has been sent to *${msisdn}*.\n\nApprove it on your phone with your PIN. I'll unlock your account the moment it's confirmed.`)
   } catch (err) {
@@ -998,6 +1011,15 @@ async function process(ctx, msg, jid) {
         await setState(s, { step: 'await_msisdn' })
         return
       }
+      case 'topic_access': {
+        const topic = await prisma.topic.findUnique({ where: { id: a } })
+        if (!topic) return showMenu(ctx, s, jid)
+        const plan = ['daily', 'weekly', 'permanent'].includes(b) ? b : 'permanent'
+        const amount = plan === 'daily' ? topic.dailyPrice : plan === 'weekly' ? topic.weeklyPrice : topic.price
+        const planLabel = plan === 'daily' ? '1 day' : plan === 'weekly' ? '1 week' : 'permanent'
+        await setState(s, { step: 'await_msisdn', pendingTopicId: topic.id, pendingPlan: plan })
+        return text(ctx, jid, `💳 *${topic.name}* — ${planLabel} access: *${await money(amount)}*\n\nReply with the mobile money number to charge (e.g. 0771234567), or reply *same* to use this WhatsApp number.`)
+      }
       case 'topics': return showTopics(ctx, s, jid, a, b || null, Number(c) || 0)
       case 'topic_parent': return showTopics(ctx, s, jid, b, a || null)
       case 'topic': {
@@ -1012,12 +1034,14 @@ async function process(ctx, msg, jid) {
           return showTopics(ctx, s, jid, topic.courseId, a)
         }
         // Leaf topic: check purchase/lock before serving questions
-        if (topic.locked && !s.premium) {
-          const hasPurchased = await prisma.topicPurchase.findFirst({ where: { studentId: s.id, topicId: topic.id } })
-          if (!hasPurchased) {
-            await text(ctx, jid, `🔒 This topic is locked.\n\nPrice: *${topic.price} UGX*\n\nTap *Go Premium* to unlock all topics, or contact the admin to purchase access.`)
-            return
-          }
+        if (topic.locked && !s.premium && !(await isTopicUnlocked(s, topic.id))) {
+          const opts = []
+          if (topic.dailyPrice > 0) opts.push({ id: `topic_access:${topic.id}:daily`, text: `1 Day · ${await money(topic.dailyPrice)}` })
+          if (topic.weeklyPrice > 0) opts.push({ id: `topic_access:${topic.id}:weekly`, text: `1 Week · ${await money(topic.weeklyPrice)}` })
+          if (topic.price > 0) opts.push({ id: `topic_access:${topic.id}:permanent`, text: `Permanent · ${await money(topic.price)}` })
+          opts.push({ id: 'go_premium', text: '⭐ Go Premium' })
+          await buttons(ctx, jid, `🔒 *${topic.name}* is locked.\n\nChoose an access plan below to unlock this topic.`, opts, 'Pay securely with MTN or Airtel Money')
+          return
         }
         const { q, completed } = await pickQuestion(s, a)
         return serveQuestion(ctx, s, jid, q, { completed })
@@ -1079,7 +1103,7 @@ case 'next': {
   if (state.step === 'await_msisdn') {
     const msisdn = normalizeMsisdn(lower === 'same' || lower === 'yes' ? phone : raw)
     if (!msisdn) return text(ctx, jid, "That doesn't look like a valid number. Send it like *0771234567*, or reply *same*.")
-    return startPayment(ctx, s, jid, msisdn)
+    return startPayment(ctx, s, jid, msisdn, state.pendingTopicId, state.pendingPlan)
   }
 
   // Handle student answer submission (image or text) for long questions
@@ -1113,9 +1137,16 @@ case 'next': {
 }
 
 
-export async function notifyPaid(ctx, student) {
+export async function notifyPaid(ctx, student, tx) {
   const jid = student.jid
   if (!jid) return
+  if (tx?.topicId) {
+    const topic = await prisma.topic.findUnique({ where: { id: tx.topicId }, select: { name: true } })
+    const plan = tx.plan || 'permanent'
+    const planLabel = plan === 'daily' ? '1 day' : plan === 'weekly' ? '1 week' : 'permanent'
+    await buttons(ctx, jid, `🎉 Payment received — *${topic?.name || 'this topic'}* is now unlocked for *${planLabel}* access.`, [{ id: 'menu', text: 'Choose a course' }])
+    return
+  }
   await buttons(ctx, jid, `🎉 Payment received — you're now *Premium*! You have unlimited questions, explanations and ranking.`, [{ id: 'menu', text: 'Choose a course' }])
 }
 

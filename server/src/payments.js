@@ -15,7 +15,7 @@ const providers = {
     return { providerRef: `mock-${reference}` }
   },
 
-  async marzpay({ reference, amount, msisdn }) {
+  async marzpay({ reference, amount, msisdn, description }) {
     const key = process.env.MARZPAY_API_KEY
     const secret = process.env.MARZPAY_API_SECRET
     if (!key || !secret) throw new Error('MARZPAY_API_KEY / MARZPAY_API_SECRET are not set')
@@ -27,7 +27,7 @@ const providers = {
     form.set('phone_number', `+${msisdn}`)
     form.set('country', 'UG')
     form.set('reference', reference)
-    form.set('description', 'Premium access - 1 month subscription')
+    form.set('description', description || 'Premium access - 1 month subscription')
     const res = await fetch(`${baseUrl()}/collect-money`, {
       method: 'POST',
       headers: { Authorization: `Basic ${Buffer.from(`${key}:${secret}`).toString('base64')}` },
@@ -140,8 +140,21 @@ export async function startPaymentPolling(reference, intervalMs = 10000, maxAtte
   setTimeout(poll, intervalMs)
 }
 
-export async function initiatePayment({ student, msisdn }) {
-  const amount = Number(await getSetting('premium_price'))
+export async function initiatePayment({ student, msisdn, topicId, plan }) {
+  let amount
+  let description
+  if (topicId) {
+    const topic = await prisma.topic.findUnique({ where: { id: topicId } })
+    if (!topic) throw new Error('Topic not found')
+    const p = plan || 'permanent'
+    if (p === 'daily') amount = Number(topic.dailyPrice)
+    else if (p === 'weekly') amount = Number(topic.weeklyPrice)
+    else amount = Number(topic.price)
+    description = `${topic.name} - ${p === 'daily' ? '1 day' : p === 'weekly' ? '1 week' : 'permanent'} access`
+  } else {
+    amount = Number(await getSetting('premium_price'))
+    description = 'Premium access - 1 month subscription'
+  }
   const currency = await getSetting('currency')
   const reference = crypto.randomUUID()
   await prisma.transaction.create({
@@ -154,13 +167,15 @@ export async function initiatePayment({ student, msisdn }) {
       status: 'pending',
       method: 'mobile_money',
       reference,
+      topicId: topicId || null,
+      plan: topicId ? (plan || 'permanent') : '',
     }
   })
   const name = (process.env.PAYMENT_PROVIDER || 'marzpay').toLowerCase()
   const provider = providers[name]
   if (!provider) throw new Error(`Unknown PAYMENT_PROVIDER "${name}"`)
   try {
-    const { providerRef } = await provider({ reference, amount, msisdn, student })
+    const { providerRef } = await provider({ reference, amount, msisdn, student, description })
     await prisma.transaction.update({ where: { reference }, data: { providerRef } })
     startPaymentPolling(reference)
     return { reference, amount, currency }
@@ -210,11 +225,35 @@ export async function confirmPayment(reference) {
   if (!tx || tx.status === 'success') return tx
   await prisma.transaction.update({ where: { id: tx.id }, data: { status: 'success' } })
   if (tx.studentId) {
-    const premiumUntil = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
-    await prisma.student.update({
-      where: { id: tx.studentId },
-      data: { premium: true, premiumSince: new Date(), premiumUntil }
-    })
+    if (tx.topicId) {
+      const plan = tx.plan || 'permanent'
+      const now = new Date()
+      let expiresAt = null
+      if (plan === 'daily') expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000)
+      else if (plan === 'weekly') expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
+      const existing = await prisma.topicPurchase.findUnique({
+        where: { studentId_topicId: { studentId: tx.studentId, topicId: tx.topicId } }
+      })
+      if (existing) {
+        // Never downgrade an existing permanent unlock to a time-limited plan.
+        if (existing.plan !== 'permanent') {
+          await prisma.topicPurchase.update({
+            where: { id: existing.id },
+            data: { plan, expiresAt, purchasedAt: now }
+          })
+        }
+      } else {
+        await prisma.topicPurchase.create({
+          data: { studentId: tx.studentId, topicId: tx.topicId, plan, expiresAt }
+        })
+      }
+    } else {
+      const premiumUntil = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+      await prisma.student.update({
+        where: { id: tx.studentId },
+        data: { premium: true, premiumSince: new Date(), premiumUntil }
+      })
+    }
     const student = await prisma.student.findUnique({ where: { id: tx.studentId } })
     await notifier(student, tx).catch((e) => console.error('notify failed', e.message))
     await sendReceipt(student, tx)
@@ -228,16 +267,38 @@ async function sendReceipt(student, tx) {
     const { default: WA } = await import('@sasa-dev/void-baileys')
     const sock = WA.getSocket?.(student.sessionId)
     if (!sock) return
-    const receipt = `🧾 *Payment Receipt*\n\n` +
-      `Transaction ID: ${tx.reference}\n` +
-      `Amount: ${tx.currency} ${Number(tx.amount).toLocaleString('en-US')}\n` +
-      `Date: ${new Date().toLocaleString()}\n` +
-      `Status: ✅ Completed\n\n` +
-      `🎉 *Premium Activated*\n` +
-      `Duration: 1 Month (30 days)\n` +
-      `Expires: ${new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString()}\n\n` +
-      `Thank you for subscribing to CPA Edge!`
-    await sock.sendMessage(student.jid, { text: receipt })
+    let body
+    if (tx.topicId) {
+      const topic = await prisma.topic.findUnique({ where: { id: tx.topicId }, select: { name: true } })
+      const plan = tx.plan || 'permanent'
+      const planLabel = plan === 'daily' ? '1 Day' : plan === 'weekly' ? '1 Week' : 'Permanent'
+      const expiry = plan === 'daily'
+        ? new Date(Date.now() + 24 * 60 * 60 * 1000)
+        : plan === 'weekly'
+          ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+          : null
+      body = `🧾 *Payment Receipt*\n\n` +
+        `Transaction ID: ${tx.reference}\n` +
+        `Amount: ${tx.currency} ${Number(tx.amount).toLocaleString('en-US')}\n` +
+        `Date: ${new Date().toLocaleString()}\n` +
+        `Status: ✅ Completed\n\n` +
+        `🔓 *Topic Access Activated*\n` +
+        `Topic: ${topic?.name || 'Topic'}\n` +
+        `Plan: ${planLabel}\n` +
+        (expiry ? `Expires: ${expiry.toLocaleString()}\n` : `Expires: Never\n`) +
+        `\nThank you for subscribing to CPA Edge!`
+    } else {
+      body = `🧾 *Payment Receipt*\n\n` +
+        `Transaction ID: ${tx.reference}\n` +
+        `Amount: ${tx.currency} ${Number(tx.amount).toLocaleString('en-US')}\n` +
+        `Date: ${new Date().toLocaleString()}\n` +
+        `Status: ✅ Completed\n\n` +
+        `🎉 *Premium Activated*\n` +
+        `Duration: 1 Month (30 days)\n` +
+        `Expires: ${new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString()}\n\n` +
+        `Thank you for subscribing to CPA Edge!`
+    }
+    await sock.sendMessage(student.jid, { text: body })
   } catch (err) {
     console.error('[sendReceipt] failed:', err.message)
   }

@@ -55,6 +55,8 @@ function TopicModal({ courseId, topic, parentId, onClose, onSaved, topics = [] }
   const [description, setDescription] = useState(topic?.description || '')
   const [buttonLabel, setButtonLabel] = useState(topic?.buttonLabel || '')
   const [price, setPrice] = useState(Number(topic?.price || 0))
+  const [dailyPrice, setDailyPrice] = useState(Number(topic?.dailyPrice || 0))
+  const [weeklyPrice, setWeeklyPrice] = useState(Number(topic?.weeklyPrice || 0))
   const [locked, setLocked] = useState(!!topic?.locked)
   const [questionCount, setQuestionCount] = useState(Number(topic?.questionCount || 0))
   const [err, setErr] = useState('')
@@ -72,6 +74,8 @@ function TopicModal({ courseId, topic, parentId, onClose, onSaved, topics = [] }
     form.set('description', description)
     form.set('buttonLabel', buttonLabel)
     form.set('price', String(price))
+    form.set('dailyPrice', String(dailyPrice))
+    form.set('weeklyPrice', String(weeklyPrice))
     form.set('locked', locked ? 'true' : 'false')
     form.set('questionCount', String(questionCount))
     if (effectiveParent) form.set('parentId', effectiveParent)
@@ -114,6 +118,8 @@ function TopicModal({ courseId, topic, parentId, onClose, onSaved, topics = [] }
         <label className="f"><span>Menu button text <small className="muted" style={{ fontWeight: 400 }}>(optional, defaults to "Choose")</small></span><input type="text" value={buttonLabel} onChange={(e) => setButtonLabel(e.target.value)} placeholder="Choose" /></label>
         <label className="f"><span>Number of questions <small className="muted" style={{ fontWeight: 400 }}>(enter manually)</small></span><input type="number" value={questionCount} onChange={(e) => setQuestionCount(Number(e.target.value) || 0)} min="0" placeholder="0" /></label>
         <label className="f"><span>Price (UGX) <small className="muted" style={{ fontWeight: 400 }}>(set to 0 for free)</small></span><input type="number" value={price} onChange={(e) => setPrice(Number(e.target.value) || 0)} min="0" placeholder="0" /></label>
+        <label className="f"><span>Daily access fee (UGX) <small className="muted" style={{ fontWeight: 400 }}>(0 to disable)</small></span><input type="number" value={dailyPrice} onChange={(e) => setDailyPrice(Number(e.target.value) || 0)} min="0" placeholder="0" /></label>
+        <label className="f"><span>Weekly access fee (UGX) <small className="muted" style={{ fontWeight: 400 }}>(0 to disable)</small></span><input type="number" value={weeklyPrice} onChange={(e) => setWeeklyPrice(Number(e.target.value) || 0)} min="0" placeholder="0" /></label>
         <label className="f"><span>Locked <small className="muted" style={{ fontWeight: 400 }}>(requires purchase)</small></span><input type="checkbox" checked={locked} onChange={(e) => setLocked(e.target.checked)} /></label>
         <div className="f"><span style={{ fontWeight: 500, fontSize: 13 }}>Header image <small className="muted" style={{ fontWeight: 400 }}>(shown in WhatsApp menu)</small></span>
           {topic?.headerImage && !removeHeader && !headerImage && (
@@ -380,7 +386,7 @@ function TopicDropdown({ topics, onSelect, onAddChild, onEdit, onDelete, selecte
                 {'  '.repeat(depth)}{t.name} {t.headerImage && <span style={{ color: 'var(--primary)' }}>📷</span>}
               </div>
               {t.description && <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>{t.description}</div>}
-              <small>{t.question_count} question{t.question_count === 1 ? '' : 's'}{t.children?.length ? ' · has submenus' : ''}{t.locked && t.price > 0 ? ` · 🔒 ${t.price} UGX` : ''}{t.locked && t.price === 0 ? ' · 🔒 Locked' : ''}</small>
+              <small>{t.question_count} question{t.question_count === 1 ? '' : 's'}{t.children?.length ? ' · has submenus' : ''}{t.locked && (t.price > 0 || t.dailyPrice > 0 || t.weeklyPrice > 0) ? ` · 🔒 ${[t.dailyPrice > 0 ? `${t.dailyPrice}/day` : '', t.weeklyPrice > 0 ? `${t.weeklyPrice}/week` : '', t.price > 0 ? `${t.price} permanent` : ''].filter(Boolean).join(' · ')} UGX` : ''}{t.locked && !(t.price > 0 || t.dailyPrice > 0 || t.weeklyPrice > 0) ? ' · 🔒 Locked' : ''}</small>
             </div>
             <div className="acts" onClick={(e) => e.stopPropagation()}>
               <button className="icon" title="Add submenu" onClick={() => onAddChild(t.id)}>➕</button>

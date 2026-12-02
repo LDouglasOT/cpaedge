@@ -139,9 +139,9 @@ export async function restoreSessions() {
 }
 
 const sessionFor = (student) => live.get(student.sessionId)?.sock ? live.get(student.sessionId) : [...live.values()].find((l) => l.status === 'connected')
-setNotifier(async (student) => {
+setNotifier(async (student, tx) => {
   const entry = sessionFor(student)
-  if (entry?.sock) await notifyPaid({ sock: entry.sock, x: entry.x, sessionId: student.sessionId }, student)
+  if (entry?.sock) await notifyPaid({ sock: entry.sock, x: entry.x, sessionId: student.sessionId }, student, tx)
 })
 setFailNotifier(async (student) => {
   const entry = sessionFor(student)
