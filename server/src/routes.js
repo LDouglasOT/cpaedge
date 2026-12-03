@@ -226,6 +226,21 @@ api.post('/payments/check-status', wrap(async (req, res) => {
   res.json({ status: result.status, transaction: result.transaction })
 }))
 
+/* ---------- MarzPay webhook for payouts (withdrawals) ---------- */
+api.post('/payments/webhook/marzpay', wrap(async (req, res) => {
+  const { reference, status, transaction } = req.body || {}
+  if (!reference) return bad(res, 'Missing reference')
+  const tx = await prisma.transaction.findFirst({ where: { reference, type: 'withdrawal' } })
+  if (!tx) return res.status(404).json({ error: 'Transaction not found' })
+  if (tx.status !== 'pending') return res.json({ ok: true, message: 'Already processed' })
+  if (status === 'completed' || status === 'success' || status === 'paid') {
+    await confirmWithdrawal(reference)
+  } else if (status === 'failed' || status === 'cancelled' || status === 'declined') {
+    await failWithdrawal(reference, transaction?.message || 'Withdrawal failed')
+  }
+  res.json({ ok: true })
+}))
+
 /* ---------- students / accounts ---------- */
 api.get('/students', wrap(async (req, res) => {
   const q = String(req.query.q || '').trim().toLowerCase()

@@ -1033,8 +1033,10 @@ async function process(ctx, msg, jid) {
           const course = await prisma.course.findUnique({ where: { id: topic.courseId } })
           return showTopics(ctx, s, jid, topic.courseId, a)
         }
-        // Leaf topic: check purchase/lock before serving questions
-        if (topic.locked && !s.premium && !(await isTopicUnlocked(s, topic.id))) {
+        // Leaf topic: check purchase/lock before serving questions.
+        // Users may use their free trial questions on locked topics; only
+        // request payment once the trial limit is actually exhausted.
+        if (topic.locked && !s.premium && !(await isTopicUnlocked(s, topic.id)) && await exhausted(s)) {
           const opts = []
           if (topic.dailyPrice > 0) opts.push({ id: `topic_access:${topic.id}:daily`, text: `1 Day · ${await money(topic.dailyPrice)}` })
           if (topic.weeklyPrice > 0) opts.push({ id: `topic_access:${topic.id}:weekly`, text: `1 Week · ${await money(topic.weeklyPrice)}` })
