@@ -78,6 +78,14 @@ export function normalizeMsisdn(input) {
   return null
 }
 
+export function validateUgandaMsisdn(input) {
+  const normalized = normalizeMsisdn(input)
+  if (!normalized) {
+    throw new Error('Invalid phone number. Uganda withdrawals only accept Ugandan numbers (e.g., +256712345678, 0712345678, or 712345678). Kenyan (+254) and other international numbers are not allowed.')
+  }
+  return normalized
+}
+
 export async function checkMarzPayStatus(providerRef) {
   const key = process.env.MARZPAY_API_KEY
   const secret = process.env.MARZPAY_API_SECRET
@@ -192,9 +200,10 @@ export async function initiatePayment({ student, msisdn, topicId, plan }) {
 export async function initiateWithdrawal({ amount, phone, method, note, createdById }) {
   const currency = await getSetting('currency')
   const reference = `WD-${crypto.randomUUID()}`
+  const normalizedPhone = validateUgandaMsisdn(phone)
   await prisma.transaction.create({
     data: {
-      phone,
+      phone: normalizedPhone,
       type: 'withdrawal',
       amount,
       currency,
@@ -209,7 +218,7 @@ export async function initiateWithdrawal({ amount, phone, method, note, createdB
   const provider = providers[name === 'marzpay' ? 'marzpayPayout' : 'mock']
   if (!provider) throw new Error(`Unknown PAYMENT_PROVIDER "${name}"`)
   try {
-    const { providerRef } = await provider({ reference, amount, msisdn: phone })
+    const { providerRef } = await provider({ reference, amount, msisdn: normalizedPhone })
     await prisma.transaction.update({ where: { reference }, data: { providerRef } })
     return { reference, amount, currency }
   } catch (err) {

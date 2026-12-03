@@ -8,7 +8,7 @@ import { prisma, allSettings, setSetting, getSetting, loadSettings, UPLOAD_DIR }
 import { uploadToS3, deleteFromS3, getS3Url } from './storage.js'
 import { checkPassword, issueToken, requireAuth, requireRole, authenticateAdmin, bootstrapAdmin, hashPassword } from './auth.js'
 import { dashboard, leaderboard, studentStats } from './stats.js'
-import { balance, confirmPayment, failPayment, confirmWithdrawal, failWithdrawal, initiatePayment, initiateWithdrawal, pollPaymentStatus } from './payments.js'
+import { balance, confirmPayment, failPayment, confirmWithdrawal, failWithdrawal, initiatePayment, initiateWithdrawal, pollPaymentStatus, validateUgandaMsisdn } from './payments.js'
 import { createSession, listSessions, reconnectSession, terminateSession } from './whatsapp/manager.js'
 
 const upload = multer({
@@ -172,13 +172,19 @@ api.post('/funds/withdraw', wrap(async (req, res) => {
   const note = String(req.body?.note || '')
   if (!(amount > 0)) return bad(res, 'Enter a valid amount')
   if (!phone) return bad(res, 'Enter the mobile money number to pay out to')
+  let normalizedPhone
+  try {
+    normalizedPhone = validateUgandaMsisdn(phone)
+  } catch (err) {
+    return bad(res, err.message)
+  }
   const b = await balance()
   if (amount > b.available) return bad(res, 'Amount is more than your available balance')
   const reference = `WD-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
   const currency = await getSetting('currency')
   const tx = await prisma.transaction.create({
     data: {
-      phone,
+      phone: normalizedPhone,
       type: 'withdrawal',
       amount,
       currency,
@@ -191,7 +197,7 @@ api.post('/funds/withdraw', wrap(async (req, res) => {
     select: { id: true }
   })
   try {
-    const { providerRef } = await initiateWithdrawal({ amount, phone, method, note, createdById: req.admin.id })
+    const { providerRef } = await initiateWithdrawal({ amount, phone: normalizedPhone, method, note, createdById: req.admin.id })
     await prisma.transaction.update({ where: { id: tx.id }, data: { providerRef } })
   } catch (err) {
     await prisma.transaction.update({ where: { id: tx.id }, data: { status: 'failed', note: String(err.message).slice(0, 200) } })
