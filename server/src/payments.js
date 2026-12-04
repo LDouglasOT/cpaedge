@@ -161,8 +161,9 @@ export async function initiatePayment({ student, msisdn, topicId, plan }) {
     const planLabel = p === 'daily' ? '1 day' : p === 'weekly' ? '1 week' : '1 month'
     description = `${topic.name} - ${planLabel} access`
   } else {
-    amount = Number(await getSetting('premium_price'))
-    description = 'Premium access - 1 month subscription'
+    const p = plan || 'permanent'
+    amount = p === 'daily' ? Number(await getSetting('daily_price')) : Number(await getSetting('premium_price'))
+    description = p === 'daily' ? 'Premium access - 1 day' : 'Premium access - 1 month subscription'
   }
   const currency = await getSetting('currency')
   const reference = crypto.randomUUID()
@@ -177,7 +178,7 @@ export async function initiatePayment({ student, msisdn, topicId, plan }) {
       method: 'mobile_money',
       reference,
       topicId: topicId || null,
-      plan: topicId ? (plan || 'permanent') : '',
+      plan: plan || 'permanent',
     }
   })
   const name = (process.env.PAYMENT_PROVIDER || 'marzpay').toLowerCase()
@@ -259,10 +260,14 @@ export async function confirmPayment(reference) {
         })
       }
     } else {
-      const premiumUntil = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+      const plan = tx.plan || 'permanent'
+      const now = new Date()
+      let premiumUntil
+      if (plan === 'daily') premiumUntil = new Date(now.getTime() + 24 * 60 * 60 * 1000)
+      else premiumUntil = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
       await prisma.student.update({
         where: { id: tx.studentId },
-        data: { premium: true, premiumSince: new Date(), premiumUntil }
+        data: { premium: true, premiumSince: now, premiumUntil }
       })
     }
     const student = await prisma.student.findUnique({ where: { id: tx.studentId } })
@@ -299,14 +304,18 @@ async function sendReceipt(student, tx) {
         (expiry ? `Expires: ${expiry.toLocaleString()}\n` : `Expires: Never\n`) +
         `\nThank you for subscribing to CPA Edge!`
     } else {
+      const plan = tx.plan || 'permanent'
+      const isDaily = plan === 'daily'
+      const days = isDaily ? 1 : 30
+      const label = isDaily ? '1 Day' : '1 Month'
       body = `🧾 *Payment Receipt*\n\n` +
         `Transaction ID: ${tx.reference}\n` +
         `Amount: ${tx.currency} ${Number(tx.amount).toLocaleString('en-US')}\n` +
         `Date: ${new Date().toLocaleString()}\n` +
         `Status: ✅ Completed\n\n` +
         `🎉 *Premium Activated*\n` +
-        `Duration: 1 Month (30 days)\n` +
-        `Expires: ${new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString()}\n\n` +
+        `Duration: ${label} (${days} day${days === 1 ? '' : 's'})\n` +
+        `Expires: ${new Date(Date.now() + days * 24 * 60 * 60 * 1000).toLocaleDateString()}\n\n` +
         `Thank you for subscribing to CPA Edge!`
     }
     await sock.sendMessage(student.jid, { text: body })

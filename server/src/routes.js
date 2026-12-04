@@ -126,8 +126,9 @@ api.get('/settings', wrap(async (_req, res) => res.json(await allSettings())))
 api.put('/settings', wrap(async (req, res) => {
   const b = req.body || {}
   if (b.premium_price !== undefined && !(Number.isInteger(Number(b.premium_price)) && Number(b.premium_price) >= 500 && Number(b.premium_price) <= 10000000)) return bad(res, 'Premium price must be a whole number between 500 and 10,000,000 (MarzPay limits)')
+  if (b.daily_price !== undefined && !(Number.isInteger(Number(b.daily_price)) && Number(b.daily_price) >= 500 && Number(b.daily_price) <= 10000000)) return bad(res, 'Daily price must be a whole number between 500 and 10,000,000 (MarzPay limits)')
   if (b.trial_limit !== undefined && !(Number.isInteger(Number(b.trial_limit)) && Number(b.trial_limit) >= 0)) return bad(res, 'Trial limit must be a whole number')
-  for (const k of ['premium_price', 'currency', 'trial_limit', 'bot_name', 'menu_header', 'menu_description', 'welcome_message']) if (b[k] !== undefined) await setSetting(k, b[k])
+  for (const k of ['premium_price', 'daily_price', 'currency', 'trial_limit', 'bot_name', 'menu_header', 'menu_description', 'welcome_message']) if (b[k] !== undefined) await setSetting(k, b[k])
   loadSettings()
   res.json(await allSettings())
 }))

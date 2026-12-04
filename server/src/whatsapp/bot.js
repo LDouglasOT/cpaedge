@@ -593,10 +593,14 @@ async function pickQuestion(s, topicId) {
 
 async function sendPaywall(ctx, s, jid) {
   await setState(s, { step: 'paywall' })
-  const price = await money(await premiumPrice())
+  const premiumPrice = await getSetting('premium_price')
+  const dailyPrice = await getSetting('daily_price')
   await buttons(ctx, jid,
-    `🔒 You've used all *${await trialLimit()} free trial questions*.\n\nUnlock unlimited questions, explanations and ranking with a one-time payment of *${price}*.`,
-    [{ id: 'pay', text: 'Mobile Money Pay' }], 'Pay securely with MTN or Airtel Money')
+    `🔒 You've used all *${await trialLimit()} free trial questions*.\n\nChoose an access plan:\n• 💎 Premium (unlimited): ${await money(Number(premiumPrice))}\n• 📅 Daily access: ${await money(Number(dailyPrice))}`,
+    [
+      { id: 'pay_premium', text: `💎 Premium ${await money(Number(premiumPrice))}` },
+      { id: 'pay_daily', text: `📅 Daily ${await money(Number(dailyPrice))}` }
+    ], 'Pay securely with MTN or Airtel Money')
 }
 
 async function serveQuestion(ctx, s, jid, q, { completed = false } = {}) {
@@ -1095,8 +1099,16 @@ case 'next': {
         }
         return gradeAndSendResult(ctx, freshStudent, jid, qForFinish, studentAnswerText, studentAnswerImages)
       case 'pay':
-        await setState(s, { step: 'await_msisdn' })
-        return text(ctx, jid, '💳 Which mobile money number should we charge *' + await money(await premiumPrice()) + '* to?\n\nReply with the number (e.g. 0771234567), or reply *same* to use this WhatsApp number.')
+        await setState(s, { step: 'await_msisdn', pendingPlan: 'permanent' })
+        return text(ctx, jid, '💳 Premium (unlimited): *' + await money(await premiumPrice()) + '*\n\nReply with the mobile money number to charge (e.g. 0771234567), or reply *same* to use this WhatsApp number.')
+      case 'pay_premium': {
+        await setState(s, { step: 'await_msisdn', pendingPlan: 'permanent' })
+        return text(ctx, jid, '💳 Premium (unlimited): *' + await money(await premiumPrice()) + '*\n\nReply with the mobile money number to charge (e.g. 0771234567), or reply *same* to use this WhatsApp number.')
+      }
+      case 'pay_daily': {
+        await setState(s, { step: 'await_msisdn', pendingPlan: 'daily' })
+        return text(ctx, jid, '📅 Daily access: *' + await money(await getSetting('daily_price')) + '*\n\nReply with the mobile money number to charge (e.g. 0771234567), or reply *same* to use this WhatsApp number.')
+      }
     }
   }
 
@@ -1123,8 +1135,7 @@ case 'next': {
   if (state.questionId && /^(retry|re-?attempt|try again)$/.test(lower)) return serveQuestion(ctx, s, jid, await prisma.question.findUnique({ where: { id: state.questionId } }))
   if (state.questionId && /^(explain|explanation)$/.test(lower)) return handleExplain(ctx, s, jid, state.questionId)
   if (state.step === 'paywall' && /^(pay|buy|upgrade)$/.test(lower)) {
-    await setState(s, { step: 'await_msisdn' })
-    return text(ctx, jid, 'Reply with the mobile money number to charge (e.g. 0771234567), or *same* to use this WhatsApp number.')
+    return sendPaywall(ctx, s, jid)
   }
 
   const attemptsCount = await prisma.attempt.count({ where: { studentId: s.id } })
@@ -1149,7 +1160,9 @@ export async function notifyPaid(ctx, student, tx) {
     await buttons(ctx, jid, `🎉 Payment received — *${topic?.name || 'this topic'}* is now unlocked for *${planLabel}* access.`, [{ id: 'menu', text: 'Choose a course' }])
     return
   }
-  await buttons(ctx, jid, `🎉 Payment received — you're now *Premium*! You have unlimited questions, explanations and ranking.`, [{ id: 'menu', text: 'Choose a course' }])
+  const plan = tx?.plan || 'permanent'
+  const label = plan === 'daily' ? '1 day' : '30 days (unlimited)'
+  await buttons(ctx, jid, `🎉 Payment received — you're now *Premium*! Unlimited questions for *${label}*.`, [{ id: 'menu', text: 'Choose a course' }])
 }
 
 export async function notifyPaymentFailed(ctx, student) {

@@ -12,7 +12,8 @@ export const SESSION_DIR = path.join(DATA_DIR, 'sessions')
 for (const d of [DATA_DIR, UPLOAD_DIR, SESSION_DIR]) fs.mkdirSync(d, { recursive: true })
 
 const DEFAULTS = {
-  premium_price: '5000',
+  premium_price: '30000',
+  daily_price: '5000',
   currency: 'UGX',
   trial_limit: '5',
   bot_name: 'CPA Edge',
