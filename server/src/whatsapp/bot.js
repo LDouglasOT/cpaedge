@@ -483,7 +483,7 @@ async function showMenu(ctx, s, jid, { greet = false, page = 0 } = {}) {
   }
   if (!coursesWithCount.length) return text(ctx, jid, 'No levels are available yet. Please check back soon.')
   const status = s.premium ? '⭐ Premium — unlimited practice' : `🎁 Free trial: ${Math.max(0, await trialLimit() - s.trialsUsed)} of ${await trialLimit()} questions left`
-  const extraRows = s.premium ? [] : [{ title: '⭐ Go Premium', description: 'Unlock all topics', rowId: 'go_premium' }]
+  const extraRows = []
   await pagedList(ctx, jid, {
     title: 'Levels', body: `${await getSetting('menu_header')}${(await getSetting('menu_description')) ? '\n' + await getSetting('menu_description') : ''}\n${status}\n\nType *rank* any time to see your ranking.`,
     button: 'Choose', items: coursesWithCount.map(c => ({ id: c.id, title: c.name, description: c.fullDescription })), prefix: 'course', page, moreId: 'courses',
@@ -557,12 +557,9 @@ async function showTopics(ctx, s, jid, courseId, parentId = null, page = 0) {
     }
   })
   
-  // Build extra rows: back + go premium for non-premium
+  // Build extra rows: back + main menu
   const extraRows = [{ title: backLabel, description: 'Go back', rowId: backId }]
   extraRows.push({ title: '🏠 Main Menu', description: 'Back to main menu', rowId: 'menu' })
-  if (!s.premium) {
-    extraRows.push({ title: '⭐ Go Premium', description: 'Unlock all topics', rowId: 'go_premium' })
-  }
   
   await pagedList(ctx, jid, {
     title: clip(title, 24), body: `*${title}*\n${parentTopic?.description || course?.description || await getSetting('menu_header')}${(await getSetting('menu_description')) ? '\n' + await getSetting('menu_description') : ''}`, button: parentTopic?.buttonLabel || course?.buttonLabel || 'Choose',
@@ -1009,12 +1006,6 @@ async function process(ctx, msg, jid) {
       case 'menu': return showMenu(ctx, s, jid)
       case 'courses': return showMenu(ctx, s, jid, { page: Number(a) || 0 })
       case 'course': return showTopics(ctx, s, jid, a)
-      case 'go_premium': {
-        const price = await getSetting('premium_price')
-        await text(ctx, jid, `💳 Premium: *${await money(Number(price))}*\n\nReply with the mobile money number to charge (e.g. 0771234567), or reply *same* to use this WhatsApp number.`)
-        await setState(s, { step: 'await_msisdn' })
-        return
-      }
       case 'topic_access': {
         const topic = await prisma.topic.findUnique({ where: { id: a } })
         if (!topic) return showMenu(ctx, s, jid)
@@ -1045,7 +1036,6 @@ async function process(ctx, msg, jid) {
           if (topic.dailyPrice > 0) opts.push({ id: `topic_access:${topic.id}:daily`, text: `1 Day · ${await money(topic.dailyPrice)}` })
           if (topic.weeklyPrice > 0) opts.push({ id: `topic_access:${topic.id}:weekly`, text: `1 Week · ${await money(topic.weeklyPrice)}` })
           if (topic.monthlyPrice > 0) opts.push({ id: `topic_access:${topic.id}:monthly`, text: `1 Month · ${await money(topic.monthlyPrice)}` })
-          opts.push({ id: 'go_premium', text: '⭐ Go Premium' })
           await buttons(ctx, jid, `🔒 *${topic.name}* is locked.\n\nChoose an access plan below to unlock this topic.`, opts, 'Pay securely with MTN or Airtel Money')
           return
         }
